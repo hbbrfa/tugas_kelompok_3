@@ -1,0 +1,174 @@
+---
+title: "Tugaskelompok3"
+author: "Habib.Dll"
+date: "2025-11-06"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+
+
+```{r}
+# ==== 1. Import library ====
+library(readxl)
+library(ggplot2)
+library(ggrepel)
+library(dplyr)
+
+# ==== 2. Baca dataset ====
+# Pastikan file "Data_PRDB_Provinsi.xlsx" ada di direktori kerja kamu
+data <- read_excel("Data_PRDB_Provinsi.xlsx")
+
+# Cek nama kolom untuk memastikan
+colnames(data)
+
+# ==== 3. Bersihkan dan sesuaikan nama kolom ====
+# Misal kolom bernama "PDRB Per Kapita (ADHB, Ribu Rupiah)" dan "Indeks Kebahagiaan"
+data <- data %>%
+  rename(
+    Provinsi = Provinsi,
+    PDRB = `PDRB Per Kapita (ADHB, Ribu Rupiah)`,
+    Indeks = `Indeks Kebahagiaan`
+  )
+
+# ==== 4. Buat Scatter Plot ====
+ggplot(data, aes(x = PDRB, y = Indeks, label = Provinsi)) +
+  geom_point(aes(color = Indeks, size = PDRB), alpha = 0.8) +
+  geom_text_repel(size = 3) +
+  scale_color_gradient(low = "red", high = "green") +
+  scale_size(range = c(2, 8)) +
+  theme_minimal(base_size = 12) +
+  labs(
+    title = "Indeks Kebahagiaan Provinsi di Indonesia",
+    x = "PDRB Per Kapita (Ribu Rupiah)",
+    y = "Indeks Kebahagiaan",
+    color = "Indeks Kebahagiaan",
+    size = "PDRB Per Kapita"
+  ) +
+  theme(
+    plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
+    axis.text.x = element_text(angle = 30, hjust = 1)
+  ) +
+  geom_vline(xintercept = mean(data$PDRB, na.rm = TRUE), linetype = "dashed", color = "gray40") +
+  geom_hline(yintercept = mean(data$Indeks, na.rm = TRUE), linetype = "dashed", color = "gray40")
+
+
+```
+
+## Including Plots
+
+You can also embed plots, for example:
+
+```{r}
+# ==== Instal dan panggil package (jika belum ada) ====
+# install.packages(c("sf","readxl","dplyr","stringr","ggplot2","stringdist"))
+library(sf)
+library(readxl)
+library(dplyr)
+library(stringr)
+library(ggplot2)
+library(stringdist)
+
+# ==== 1. Baca data Excel ====
+excel_path <- "Data_PRDB_Provinsi.xlsx"  # ubah jika path-nya beda
+df <- read_excel(excel_path) %>%
+  rename(
+    Provinsi = Provinsi,
+    PDRB = `PDRB Per Kapita (ADHB, Ribu Rupiah)`,
+    Indeks = `Indeks Kebahagiaan`
+  ) %>%
+  mutate(Provinsi_join = toupper(str_trim(str_replace_all(Provinsi, "\\s+", " "))))
+
+cat("Jumlah data provinsi di Excel:", nrow(df), "\n")
+
+# ==== 2. Baca shapefile (GeoJSON dari GitHub) ====
+url_geojson <- "https://raw.githubusercontent.com/superpikar/indonesia-geojson/master/indonesia-province-simple.json"
+shp <- st_read(url_geojson, quiet = TRUE)
+cat("Jumlah fitur shapefile:", nrow(shp), "\n")
+
+# ==== 3. Deteksi kolom nama provinsi otomatis ====
+prov_cols <- names(shp)[grepl("prov", tolower(names(shp)))]
+
+if (length(prov_cols) == 0) {
+  # Jika tidak ketemu otomatis, pakai "Propinsi" karena sesuai dengan datamu
+  name_col <- "Propinsi"
+  message("Kolom nama provinsi di shapefile ditetapkan ke: ", name_col)
+} else {
+  name_col <- prov_cols[1]
+  message("Kolom nama provinsi otomatis terdeteksi: ", name_col)
+}
+
+# ==== 4. Fungsi pembersihan nama ====
+clean_name <- function(x) {
+  x <- as.character(x)
+  x <- toupper(x)
+  x <- gsub("[[:punct:]]", " ", x)
+  x <- gsub("\\bPROVINSI\\b", " ", x)
+  x <- gsub("\\bKABUPATEN\\b", " ", x)
+  x <- gsub("\\bKOTA\\b", " ", x)
+  x <- gsub("\\bKEPULAUAN\\b", "KEP", x)
+  x <- gsub("\\bKEP\\.?\\b", "KEP", x)
+  x <- gsub("\\s+", " ", x)
+  trimws(x)
+}
+
+# ==== 5. Buat kolom join di shapefile ====
+shp <- shp %>%
+  mutate(
+    prov_raw = .data[[name_col]],
+    prov_join = clean_name(prov_raw)
+  )
+
+# ==== 6. Samakan format nama provinsi Excel ====
+df <- df %>%
+  mutate(Provinsi_join = clean_name(Provinsi))
+
+# ==== 7. Cek mismatch nama ====
+only_in_shp <- setdiff(shp$prov_join, df$Provinsi_join)
+only_in_df  <- setdiff(df$Provinsi_join, shp$prov_join)
+
+cat("Nama yang hanya ada di shapefile (belum ada di Excel):\n")
+print(only_in_shp)
+cat("\nNama yang hanya ada di Excel (belum ada di shapefile):\n")
+print(only_in_df)
+
+# ==== 8. Coba perbaiki mismatch dengan fuzzy matching ====
+for (i in seq_along(only_in_df)) {
+  match_idx <- amatch(only_in_df[i], shp$prov_join, maxDist = 3)
+  if (!is.na(match_idx)) {
+    cat("Cocokkan fuzzy:", only_in_df[i], "→", shp$prov_join[match_idx], "\n")
+  }
+}
+
+# ==== 9. Gabungkan shapefile dan data Excel ====
+shp_merged <- shp %>%
+  left_join(df, by = c("prov_join" = "Provinsi_join"))
+
+# ==== 10. Plot Peta PDRB ====
+ggplot(shp_merged) +
+  geom_sf(aes(fill = PDRB), color = "white", size = 0.3) +
+  scale_fill_viridis_c(option = "plasma", direction = -1) +
+  labs(
+    title = "Peta PDRB per Kapita Provinsi di Indonesia",
+    fill = "PDRB (Ribu Rupiah)"
+  ) +
+  theme_minimal()
+
+# ==== 11. Plot Peta Indeks Kebahagiaan ====
+ggplot(shp_merged) +
+  geom_sf(aes(fill = Indeks), color = "white", size = 0.3) +
+  scale_fill_viridis_c(option = "viridis", direction = -1) +
+  labs(
+    title = "Peta Indeks Kebahagiaan Provinsi di Indonesia",
+    fill = "Indeks Kebahagiaan"
+  ) +
+  theme_minimal()
+
+
+```
+
+Note that the `echo = FALSE` parameter was added to the code chunk to prevent printing of the R code that generated the plot.
